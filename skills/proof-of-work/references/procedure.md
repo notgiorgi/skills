@@ -72,8 +72,8 @@ Follow the `blast-radius` skill on the diff: find the one fact the change is saf
 
 Then prove regressions live in the product as `R1`, `R2`, … scenarios (recorded in the scenario table and ledger with their own evidence and rung, reaching `observed` or `corroborated` for product paths):
 
-- **Flag-off / gate-off**: whenever the change sits behind a feature flag, org setting, permission or entitlement, turn that gate off (or act as an ineligible persona) and prove the new surface stays hidden or refused while the existing flow keeps working cleanly. If the change has no gate, say why under `Cleared`.
-- **Existing interacting systems**: for each existing system the diff hooks into or shares (dashboards, spaces, search, content-as-code, existing chart types, agent tools, permissions, existing API routes), exercise an unchanged path live and confirm it still behaves as before.
+- **Flag-off / gate-off**: for every feature flag, org/project setting, permission or entitlement the diff gates on — especially flags defaulted ON in previews — turn that gate off (or act as an ineligible persona) and prove the new surface stays hidden or refused while the existing flow keeps working cleanly. If the diff has no gate, say why under `Cleared`.
+- **Existing interacting systems**: for each existing system the diff hooks into or shares (e.g. classic charts in Spaces/Omnibar/dashboards/content-as-code when adding composer charts, dbt explores when adding a live source, plain agent turns when changing MCP), exercise an unchanged path live and confirm it still behaves as before.
 - **Top confirmed risk**: probe the highest-risk blast-radius failure mode directly if the checks above did not already cover it.
 
 When the Request limits depth, write `Regression: not assessed, depth limited by request`.
