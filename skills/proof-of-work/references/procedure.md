@@ -68,11 +68,17 @@ Completion: every scenario ran through the user's surface against the pinned ins
 
 ## 5. Assess regression
 
-Follow the `blast-radius` skill on the diff: find the one fact the change is safe because of, prove it as far up the evidence ladder as is cheap, and list the risks you confirmed and the ones you cleared. Probe the top confirmed risk in the product as scenario `R1`.
+Follow the `blast-radius` skill on the diff: find the one fact the change is safe because of, prove it as far up the evidence ladder as is cheap, and list the risks you confirmed and the ones you cleared.
+
+Then prove regressions live in the product as `R1`, `R2`, … scenarios (recorded in the scenario table and ledger with their own evidence and rung, reaching `observed` or `corroborated` for product paths):
+
+- **Flag-off / gate-off**: for every feature flag, org/project setting, permission or entitlement the diff gates on — especially flags defaulted ON in previews — turn that gate off (or act as an ineligible persona) and prove the new surface stays hidden or refused while the existing flow keeps working cleanly. If the diff has no gate, say why under `Cleared`.
+- **Existing interacting systems**: for each existing system the diff hooks into or shares (e.g. classic charts in Spaces/Omnibar/dashboards/content-as-code when adding composer charts, dbt explores when adding a live source, plain agent turns when changing MCP), exercise an unchanged path live and confirm it still behaves as before.
+- **Top confirmed risk**: probe the highest-risk blast-radius failure mode directly if the checks above did not already cover it.
 
 When the Request limits depth, write `Regression: not assessed, depth limited by request`.
 
-Completion: the safety fact is stated with its rung, or marked unproven.
+Completion: the safety fact is stated with its rung (or marked unproven), and every applicable regression scenario (`R1`, `R2`, …) ran in the product and is in the table and ledger.
 
 ## 6. Judge
 

@@ -15,6 +15,7 @@
 | Id | Scenario and expected outcome | Status | Rung | Evidence |
 | --- | --- | --- | --- | --- |
 | S1 | <scenario> | <PASS, DEFECT (severity), PRE-EXISTING, INCONCLUSIVE, UNREACHABLE or WITHDRAWN>; <fresh, or carried from `<sha>`> | <rung reached> | [S1](#s1) |
+| R1 | <regression check: flag-off or unchanged interacting system> | <status>; <fresh, or carried from `<sha>`> | <rung reached> | [R1](#r1) |
 
 ## Evidence
 
@@ -44,6 +45,8 @@
 ## Regression
 
 - Safe because: <the one fact>, reached `<rung>`.
+- Flag-off / gate-off: <scenario id and result, or why the change is not gated>
+- Existing systems: <scenario ids and which untouched paths stayed intact>
 - Risks: <how it breaks, where, how likely and how bad, how to check>
 - Cleared: <what was checked and why it is fine>
 - Before merge: <the cheapest check that catches the real bug>
