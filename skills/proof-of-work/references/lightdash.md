@@ -58,7 +58,14 @@ Feature recipes are in [`../features/`](../features/README.md). Shared facts:
 - The seed, `scripts/rainbow/emulate-ai.yaml`, answers every streamed agent turn (the UI, `/stream`) with the same ~1,180-word Markdown guide (49 blocks, 29 links, a SQL block, a table), one word per chunk 15 ms apart. Non-streamed calls (`/generate`, title generation) get emulate's default: an echo of the latest user text.
 - `guest: curl -s localhost:4014/_ai/calls` lists each model request: `format`, `stream`, `matched` rule, declared `tools`, `messages`. `DELETE` the same URL clears it.
 - Script other answers with `guest: curl -X PUT localhost:4014/_ai/rules -H 'content-type: application/json' -d '{"strict":false,"rules":[...]}'`. It replaces every rule and the timing, and `POST localhost:4014/_ai/reset` restores the seed: reset at cleanup. Match on `stream`, `format`, `tool` and `hasToolResult`, not `textContains`: it reads only the latest user message, and the app can append a skill or catalog context as a later one. A `tool_call` reply must name a tool in that request's `tools`.
+- Reusable scenarios in the Lightdash repo (`scripts/rainbow/emulate-ai-scenarios/scenario.py`): `list`, `install <name>`, `run <name>`, `reset [--clean]` (run in guest from `/usr/app`).
 - A baseline env needs the same service and opt-in. An env from a sha before `ed43a6cce5` lacks both files; base it on a branch carrying main's `rainbow.toml` and seed.
+
+**Exports.** Previews run `headless-browser` (browserless on `localhost:3001`, reading the app from `http://localhost:8080`), so image and PDF exports and scheduled deliveries with images work:
+
+- Dashboard image/PDF: `POST /api/v2/dashboards/<uuid>/exports?projectUuid=<uuid>` with `{"format":"image"}` or `{"format":"pdf"}`, then poll `GET /api/v1/schedulers/job/<jobId>/status` until `completed` (`results.details.url`).
+- Chart image: `POST /api/v1/saved/<chartUuid>/export`.
+- Scheduled delivery: create an email target and trigger "Send now" or `POST /api/v1/schedulers/<uuid>/send`; read the captured mail from Mailpit (`localhost:8025/api/v1/messages`). Page assets from hosts outside `[[egress.allow]]` (such as Loom) export blank.
 
 **Query storage.** When queries or app uploads fail with `KeyInactive` or `Authentication required`, the preview's results bucket credentials are stale. In the guest create a MinIO user and bucket (`mc admin user add`, `mc admin policy attach readwrite`), then `set_env` `RESULTS_S3_ENDPOINT=http://127.0.0.1:9000`, `RESULTS_S3_BUCKET`, `RESULTS_S3_ACCESS_KEY`, `RESULTS_S3_SECRET_KEY`, `RESULTS_S3_AUTH_MODE=default`, leaving out the region (`us-east-1` and `minioadmin` match stored secrets), and run `wait-healthy`. App and custom chart type installs use the managed `S3_*` keys, which `set_env` refuses: those scenarios are UNREACHABLE on the first failure.
 
@@ -95,9 +102,8 @@ Feature recipes are in [`../features/`](../features/README.md). Shared facts:
 Each of these makes a scenario UNREACHABLE with the prerequisite shown:
 
 - **Other warehouses**: only the seeded Postgres exists. Needs user-supplied credentials, for example a BigQuery service-account key, to create a project.
-- **Image and PDF deliveries, unfurls**: no headless browser service. CSV and XLSX deliveries work and land in the guest's mail catcher.
 - **Slack**: a preview cannot receive Slack events. Needs a local instance; see [`../features/slack.md`](../features/slack.md).
-- **Git write-back and GitHub App access**: the project has no git repo (`hasGithub: false`), and previews set no `GITHUB_APP_ID` or `GITHUB_PRIVATE_KEY`, so the agent's GitHub MCP preset reads `available: false`. Needs a real dbt git connection, or a GitHub App key and installation.
+- **Git write-back and GitHub App access**: the seed project has no git repo (`hasGithub: false`), the seeded org has no `github_app_installations` row, and `api.githubcopilot.com` is outside `[[egress.allow]]`, so the agent's GitHub MCP preset reads `availableModes: []` (`available: false`). Needs a real dbt git connection, or a GitHub App installation and egress entry.
 - **Outbound calls**: only `[[egress.allow]]` hosts connect; `egress` lists refused hosts. Needs the host added to `rainbow.toml` on the branch.
 - **Browser notifications**: the automation browser denies the permission. Needs a context that grants it.
 

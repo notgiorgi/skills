@@ -52,7 +52,7 @@ Completion: the brief is the template filled in, with Request quoted verbatim.
 
 A proof exists only as a document with a verdict line. When the proof agent stops without one, report the proof as unfinished and start a new round; pushing and merging wait for a verdict.
 
-Run `<absolute-skill-path>/scripts/check-proof <proof-dir>`: it checks the verdict line, the template sections, every local path, the scenario table against the ledger's latest rows and the verdict against the table, and writes one contact sheet per scenario (its images plus a frame per video) to `<proof-dir>/contact/`. View every sheet and the Look here first captures at full size, and confirm each shows what its scenario states, and that every DEFECT carries its baseline result. Send any gap back as a new round.
+Run `<absolute-skill-path>/scripts/check-proof <proof-dir>`: it checks the verdict line, the template sections, every local path, the scenario table against the ledger's latest rows, the verdict against the table, and that regression scenarios (`R*`) ran unless depth was limited, and writes one contact sheet per scenario (its images plus a frame per video) to `<proof-dir>/contact/`. View every sheet and the Look here first captures at full size, and confirm each shows what its scenario states, that every DEFECT carries its baseline result, and that regression scenarios cover flag-off behaviour (when gated) and untouched paths of existing systems the diff interacts with. Send any gap back as a new round.
 
 Completion: `check-proof` prints `ok`, and every contact sheet and Look here first capture has been viewed.
 

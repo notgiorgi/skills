@@ -78,6 +78,11 @@ def main(root):
         if st is None:
             problems.append(f"{sid}: status not one of {', '.join(STATUSES)}")
 
+    reg = re.search(r"^## Regression\s*\n(.*?)(?=^## |\Z)", prose, re.M | re.S)
+    depth_limited = bool(reg and re.search(r"depth limited by request", reg.group(1), re.I))
+    if rows and not depth_limited and not any(sid.startswith("R") for sid in table):
+        problems.append("no regression scenario (`R1`, ...) in the scenario table (required unless Regression says `depth limited by request`)")
+
     ledger = root / "ledger.tsv"
     if not ledger.is_file():
         problems.append("missing ledger.tsv")
