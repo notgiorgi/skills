@@ -1,0 +1,7 @@
+interface:
+  display_name: "deepsec"
+  short_description: "Security review of a diff with deepsec on GLM-5.3"
+  default_prompt: "Use $deepsec to security-review this branch."
+
+policy:
+  allow_implicit_invocation: true

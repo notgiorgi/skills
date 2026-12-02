@@ -51,21 +51,9 @@ Done: sol-loop's stop condition.
 
 Run when the requester asks for a security review or the ticket flags the change as needing one. Otherwise skip to step 6.
 
-Pick a scratch directory outside the repo and reuse it for every run; deepsec keeps its state in `data/` there, so a re-run reports only net-new findings. Spawn one sub-agent in the foreground with this brief. The run key stays inside the sub-agent; you receive only the findings.
+Run `$deepsec` with step 1's base.
 
-```
-Security review with deepsec on GLM-5.3. Repo: <repo root>. Base: <base SHA>. Workspace: <scratch dir>.
-1. Mint: call tools["openrouter-run-keys"].mintRunKey({}) through the Executor MCP. Keep its hash.
-2. Run from the workspace, key set only on this command:
-   OPENROUTER_API_KEY=<key> npx -y deepsec@latest process --agent pi --model openrouter/z-ai/glm-5.3 --thinking-level high --root <repo root> --diff <base SHA>...HEAD --comment-out deepsec.md
-3. Revoke: call tools["openrouter-run-keys"].revokeRunKey({ hash }), whether or not step 2 succeeded.
-If minting fails, follow <absolute-skill-path>/references/deepsec-keys.md.
-Reply with deepsec's exit code (0 none, 1 new findings, other failure), the contents of deepsec.md, and the revoke result. Refer to the key by its hash only.
-```
-
-Answer each finding per sol-loop step 3. After fixes, spawn the sub-agent again with the same workspace.
-
-Done: every finding fixed or declined with file:line evidence, and the last run exits 0 with its key revoked.
+Done: deepsec's stop condition.
 
 ## 6. Risk (hot path only)
 
@@ -88,4 +76,4 @@ If steps 3-6 changed code, rerun step 2 on the final diff first. Then, before wr
 
 Done: every behaviour claim in the PR body cites its proof.
 
-Report: findings per step, whether security and risk ran and why, which model unslopped copy, claims cut or rewritten.
+Report: findings per step, whether security and risk ran and why, deepsec's final status per id, which model unslopped copy, claims cut or rewritten.
