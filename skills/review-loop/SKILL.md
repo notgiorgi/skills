@@ -1,6 +1,6 @@
 ---
 name: review-loop
-description: Review a change before it ships by sequencing code-review and sol-loop, plus risk, copy, and PR claims checks.
+description: Review a change before it ships by sequencing code-review and sol-loop, plus risk, copy, security, and PR claims checks.
 disable-model-invocation: true
 ---
 
@@ -62,10 +62,18 @@ Answer findings per sol-loop step 3. One re-check round if fixes changed behavio
 
 Done: every question answered with evidence; no blocker or should open.
 
-## 6. PR claims
+## 6. Security (when asked or flagged)
 
-If steps 3-5 changed code, rerun step 2 on the final diff first. Then, before writing or pushing the PR body, list each behaviour claim in it (what it does, fixes, leaves unchanged). Each cites a proof artifact (`$proof-of-work` output, screenshot, trace) or a test that shows it. Rewrite a claim the proof contradicts to what the proof shows; delete a claim nothing covers.
+Run when the requester asks for a security review or the ticket flags the change as needing one. Otherwise skip to step 7.
+
+Run `$deepsec` with step 1's base.
+
+Done: deepsec's stop condition.
+
+## 7. PR claims
+
+If steps 3-6 changed code, rerun step 2 on the final diff first. Then, before writing or pushing the PR body, list each behaviour claim in it (what it does, fixes, leaves unchanged). Each cites a proof artifact (`$proof-of-work` output, screenshot, trace) or a test that shows it. Rewrite a claim the proof contradicts to what the proof shows; delete a claim nothing covers.
 
 Done: every behaviour claim in the PR body cites its proof.
 
-Report: findings per step, whether risk ran and why, which model unslopped copy, claims cut or rewritten.
+Report: findings per step, whether security and risk ran and why, deepsec's final status per id, which model unslopped copy, claims cut or rewritten.
