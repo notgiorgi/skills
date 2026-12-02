@@ -47,15 +47,7 @@ Standards: <standards files>. Read them; a breach is a should.
 
 Done: sol-loop's stop condition.
 
-## 5. Security (when asked or flagged)
-
-Run when the requester asks for a security review or the ticket flags the change as needing one. Otherwise skip to step 6.
-
-Run `$deepsec` with step 1's base.
-
-Done: deepsec's stop condition.
-
-## 6. Risk (hot path only)
+## 5. Risk (hot path only)
 
 Intent approval does not cover blast radius; run this even after APPROVE. One fresh Sol review through sol-loop's route, same base diff, with the Intent line replaced by:
 
@@ -69,6 +61,14 @@ Risk review. Answer each with file:line or a test name:
 Answer findings per sol-loop step 3. One re-check round if fixes changed behaviour.
 
 Done: every question answered with evidence; no blocker or should open.
+
+## 6. Security (when asked or flagged)
+
+Run when the requester asks for a security review or the ticket flags the change as needing one. Otherwise skip to step 7.
+
+Run `$deepsec` with step 1's base.
+
+Done: deepsec's stop condition.
 
 ## 7. PR claims
 
