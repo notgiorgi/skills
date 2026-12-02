@@ -212,6 +212,8 @@ if PARAMS['wait']:
             break
         time.sleep(1)
     emit('worker log', log)
+    if PARAMS['require_worker'] and state['status'] != 'ready':
+        raise SystemExit(f"the smoke query ended {state['status']}, not ready")
     if PARAMS['require_worker'] and not any('completed query job' in r['message'] for r in log):
         raise SystemExit('the worker log has no "completed query job" for this query: the API is not on the NATS path')
 '''
