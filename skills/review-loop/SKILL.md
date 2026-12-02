@@ -51,17 +51,21 @@ Done: sol-loop's stop condition.
 
 Run when the requester asks for a security review or the ticket flags the change as needing one. Otherwise skip to step 6.
 
-Run deepsec with GLM-5.3 on the base diff, from a scratch directory you reuse for re-runs (deepsec keeps its state in `data/` there):
+Pick a scratch directory outside the repo and reuse it for every run; deepsec keeps its state in `data/` there, so a re-run reports only net-new findings. Spawn one sub-agent in the foreground with this brief. The run key stays inside the sub-agent; you receive only the findings.
 
 ```
-<absolute-skill-path>/scripts/deepsec-or -- --root <repo root> --diff <base SHA>...HEAD --comment-out deepsec.md
+Security review with deepsec on GLM-5.3. Repo: <repo root>. Base: <base SHA>. Workspace: <scratch dir>.
+1. Mint: call tools["openrouter-run-keys"].mintRunKey({}) through the Executor MCP. Keep its hash.
+2. Run from the workspace, key set only on this command:
+   OPENROUTER_API_KEY=<key> npx -y deepsec@latest process --agent pi --model openrouter/z-ai/glm-5.3 --thinking-level high --root <repo root> --diff <base SHA>...HEAD --comment-out deepsec.md
+3. Revoke: call tools["openrouter-run-keys"].revokeRunKey({ hash }), whether or not step 2 succeeded.
+If minting fails, follow <absolute-skill-path>/references/deepsec-keys.md.
+Reply with deepsec's exit code (0 none, 1 new findings, other failure), the contents of deepsec.md, and the revoke result. Refer to the key by its hash only.
 ```
 
-The script mints a capped OpenRouter run key through Executor, runs deepsec, and revokes the key on exit. Exit 1 means new findings, written to `deepsec.md`. On `mint failed`, read [`references/deepsec-keys.md`](references/deepsec-keys.md).
+Answer each finding per sol-loop step 3. After fixes, spawn the sub-agent again with the same workspace.
 
-Answer each finding per sol-loop step 3. After fixes, re-run in the same directory; it reports only net-new findings.
-
-Done: every finding fixed or declined with file:line evidence, and the last run exits 0.
+Done: every finding fixed or declined with file:line evidence, and the last run exits 0 with its key revoked.
 
 ## 6. Risk (hot path only)
 
