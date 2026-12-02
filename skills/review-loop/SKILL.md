@@ -62,9 +62,9 @@ Answer findings per sol-loop step 3. One re-check round if fixes changed behavio
 
 Done: every question answered with evidence; no blocker or should open.
 
-## 6. Security (when asked or flagged)
+## 6. Security (when asked, flagged, or relevant)
 
-Run when the requester asks for a security review or the ticket flags the change as needing one. Otherwise skip to step 7.
+Run when the requester asks for a security review, the ticket flags the change as needing one, or you judge the diff security-relevant (auth, permissions, untrusted input reaching queries or shell, secrets, new external calls). Otherwise skip to step 7.
 
 Run `$deepsec` with step 1's base.
 
