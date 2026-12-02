@@ -1,0 +1,436 @@
+#!/usr/bin/env python3
+"""Run Lightdash's async query worker (NATS JetStream + natsWorker) on a Rainbow preview env.
+
+  query-worker setup <env> [--concurrency N] [--pool N] [--acquire-timeout-ms N] [--streams a,b] [--set K=V ...]
+  query-worker submit <env> [--chart UUID] [--wait SECONDS]
+  query-worker hold <env> <seconds> [--chart UUID]
+  query-worker status <env> [query-uuid]
+  query-worker cleanup <env>
+
+Runs on the host; reaches the guest through `executor call tools.rainbow.exec`.
+"""
+import argparse
+import base64
+import concurrent.futures
+import hashlib
+import json
+import pathlib
+import re
+import subprocess
+import sys
+import time
+import urllib.request
+
+NATS_VERSION = '2.11.17'
+NATS_SHA256 = 'ad608dd0ea8bbfa58c40e3b8f58ed67478eec26166ec49c502db8d17589b51b5'
+NATS_TARBALL = f'nats-server-v{NATS_VERSION}-linux-amd64.tar.gz'
+NATS_URL = f'https://github.com/nats-io/nats-server/releases/download/v{NATS_VERSION}/{NATS_TARBALL}'
+CACHE = pathlib.Path.home() / '.cache' / 'proof-of-work' / NATS_TARBALL
+DIR = '/opt/pow-query-worker'
+CHUNK = 64 * 1024
+
+
+def rainbow(tool, payload):
+    out = subprocess.run(
+        ['executor', 'call', f'tools.rainbow.{tool}', '--input-file', '-'],
+        input=json.dumps(payload), text=True, capture_output=True,
+    )
+    try:
+        execution = json.loads(out.stdout)['execution']
+        value = execution['value']['value']
+    except (json.JSONDecodeError, KeyError, TypeError):
+        raise RuntimeError(f'{tool} failed: {out.stdout[-2000:]}{out.stderr[-2000:]}')
+    if value.get('isError'):
+        raise RuntimeError(f'{tool} failed: {json.dumps(value)[:2000]}')
+    return value['structuredContent']
+
+
+def guest(env, command, timeout=120, check=True):
+    result = rainbow('exec', {'env': env, 'command': command, 'timeout_sec': timeout})
+    while result.get('status') == 'working':
+        result = rainbow('task_status', {'task_id': result['task_id'], 'wait_sec': 20})
+    if check and result.get('exit_code') != 0:
+        raise RuntimeError(f"guest exit {result.get('exit_code')}\n{result.get('stdout', '')}{result.get('stderr', '')}")
+    return result
+
+
+def guest_python(env, source, params, timeout=120, check=True):
+    script = f'PARAMS = {json.dumps(params)!r}\n' + GUEST_LIB + source
+    return guest(env, "python3 - <<'POW_PY'\n" + script + '\nPOW_PY', timeout, check)
+
+
+def show(result):
+    sys.stdout.write(result.get('stdout', ''))
+    sys.stderr.write(result.get('stderr', ''))
+    return result.get('exit_code', 1)
+
+
+# Shared by every guest-side Python step: product API with the seed PAT, the app DB, the worker log.
+GUEST_LIB = r'''
+import datetime, json, subprocess, time, urllib.request
+PARAMS = json.loads(PARAMS)
+API = 'http://localhost:8080'
+PROJECT = '3675b69e-8324-4110-bdca-059031aa8da3'
+PAT = 'ldpat_deadbeefdeadbeefdeadbeefdeadbeef'
+APP_NAME = 'pow-query-worker'
+DEFAULT_CHART = 'How much revenue do we have per payment method?'
+
+def now():
+    return datetime.datetime.now(datetime.timezone.utc).isoformat(timespec='seconds')
+
+def emit(label, details):
+    print(now(), label, json.dumps(details, sort_keys=True, default=str), flush=True)
+
+def api(path, body=None):
+    data = None if body is None else json.dumps(body).encode()
+    req = urllib.request.Request(API + path, data=data, headers={
+        'Authorization': 'ApiKey ' + PAT, 'Content-Type': 'application/json'})
+    with urllib.request.urlopen(req, timeout=30) as response:
+        return json.load(response).get('results')
+
+def psql(sql):
+    return subprocess.check_output(['runuser', '-u', 'postgres', '--', 'psql', '-d', 'postgres',
+        '-XAt', '-v', 'ON_ERROR_STOP=1', '-c', sql], text=True).strip()
+
+def chart_uuid(explicit):
+    if explicit:
+        return explicit
+    charts = api(f'/api/v1/projects/{PROJECT}/charts')
+    return next(c['uuid'] for c in charts if c['name'] == DEFAULT_CHART)
+
+def submit(chart):
+    return api(f'/api/v2/projects/{PROJECT}/query/chart',
+               {'chartUuid': chart, 'context': 'chartView', 'invalidateCache': True})['queryUuid']
+
+def poll(query):
+    r = api(f'/api/v2/projects/{PROJECT}/query/{query}?page=1&pageSize=5')
+    return {'status': r['status'], 'error': r.get('error'), 'rowsOnPage': len(r.get('rows') or [])}
+
+def row(query):
+    assert len(query) == 36 and set(query) <= set('0123456789abcdef-')
+    return json.loads(psql(f"""SELECT json_build_object('status', status, 'error', error,
+        'context', context, 'created_at', created_at, 'processing_started_at', processing_started_at,
+        'errored_at', errored_at, 'results_created_at', results_created_at)
+        FROM query_history WHERE query_uuid = '{query}'""") or 'null')
+
+def worker_log(query, lines=2000):
+    subprocess.run(['journalctl', '--sync'], check=False)
+    out = subprocess.check_output(['journalctl', '-u', 'pow-query-worker', '-o', 'cat',
+                                   '--no-pager', '-n', str(lines)], text=True)
+    records = []
+    for line in out.splitlines():
+        if query not in line or not line.startswith('{'):
+            continue
+        entry = json.loads(line)
+        records.append({k: entry[k] for k in ('timestamp', 'level', 'message', 'action',
+                        'deliveryCount', 'reason') if k in entry})
+    return records
+
+def settle(query, seconds):
+    deadline = time.time() + seconds
+    while True:
+        state = poll(query)
+        if state['status'] not in ('pending', 'queued', 'executing') or time.time() > deadline:
+            return state
+        time.sleep(1)
+
+def worker_env():
+    pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value',
+                                   'pow-query-worker'], text=True).strip()
+    return proc_env(pid)
+
+def proc_env(pid):
+    if pid in ('', '0'):
+        return {}
+    raw = open(f'/proc/{pid}/environ', 'rb').read().decode(errors='replace').split('\0')
+    env = dict(item.split('=', 1) for item in raw if '=' in item)
+    return {k: v for k, v in env.items() if k.startswith(('NATS_', 'PGMAX', 'PGACQ', 'PGAPP', 'CI'))}
+'''
+
+UNITS = r'''
+set -euo pipefail
+cd {dir}
+if ! ./nats-server --version 2>/dev/null | grep -q 'v{version}'; then
+  cat parts/* > nats.tgz
+  echo '{sha}  nats.tgz' | sha256sum -c --quiet
+  tar -xzOf nats.tgz nats-server-v{version}-linux-amd64/nats-server > nats-server
+  chmod 755 nats-server
+  rm -r parts nats.tgz
+fi
+./nats-server --version
+cat > /etc/systemd/system/pow-nats.service <<'UNIT'
+[Unit]
+Description=JetStream for the proof query worker
+[Service]
+ExecStart={dir}/nats-server -a 127.0.0.1 -p 4222 -m 8222 -js -sd {dir}/jetstream
+Restart=on-failure
+UNIT
+cat > /etc/systemd/system/pow-query-worker.service <<'UNIT'
+[Unit]
+Description=Lightdash async query worker for proofs
+After=pow-nats.service postgresql.service
+Requires=pow-nats.service
+[Service]
+EnvironmentFile=/etc/lightdash.env
+EnvironmentFile=-/run/rainbow/secrets.env
+WorkingDirectory=/usr/app/packages/backend
+ExecStart=/usr/bin/env PATH=/usr/local/bin:/usr/bin:/bin {worker_env} /usr/local/bin/node --import tsx src/natsWorker.ts {streams}
+Restart=on-failure
+RestartSec=2
+UNIT
+install -d /etc/systemd/system/rainbow-dev.service.d
+printf '[Service]\nEnvironment=NATS_ENABLED=true NATS_URL=nats://127.0.0.1:4222\n' > /etc/systemd/system/rainbow-dev.service.d/pow-query-worker.conf
+systemctl daemon-reload
+systemctl restart pow-nats.service
+systemctl restart pow-query-worker.service rainbow-dev.service
+for i in $(seq 1 120); do
+  if curl -fsS 'localhost:8222/healthz?js-enabled-only=true' >/dev/null 2>&1 &&
+     curl -fsS localhost:8080/api/v1/health >/dev/null 2>&1 &&
+     curl -fsS localhost:8082/api/v1/health >/dev/null 2>&1; then
+    echo 'healthy: nats :4222, api :8080, worker :8082'
+    exit 0
+  fi
+  sleep 2
+done
+echo 'timeout waiting for health' >&2
+systemctl --no-pager status pow-nats pow-query-worker | tail -20 >&2
+journalctl -u pow-query-worker -o cat -n 20 --no-pager | cut -c1-300 >&2
+exit 1
+'''
+
+SMOKE = r'''
+chart = chart_uuid(PARAMS['chart'])
+query = submit(chart)
+emit('submitted', {'chartUuid': chart, 'queryUuid': query})
+if PARAMS['wait']:
+    state = settle(query, PARAMS['wait'])
+    emit('poll', state)
+    emit('query_history', row(query))
+    for _ in range(10 if PARAMS['require_worker'] else 2):
+        log = worker_log(query)
+        if any('completed query job' in r['message'] or 'action' in r for r in log):
+            break
+        time.sleep(1)
+    emit('worker log', log)
+    if PARAMS['require_worker'] and not any('completed query job' in r['message'] for r in log):
+        raise SystemExit('the worker log has no "completed query job" for this query: the API is not on the NATS path')
+'''
+
+HOLD = r'''
+seconds = int(PARAMS['seconds'])
+env = worker_env()
+if env.get('PGMAXCONNECTIONS') != '1' or int(env.get('NATS_WORKER_CONCURRENCY', '1')) < 2:
+    raise SystemExit(f'hold needs the worker at --pool 1 and --concurrency >= 2; it runs with {env}')
+active = psql(f"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{APP_NAME}' AND wait_event = 'PgSleep'")
+if active != '0':
+    raise SystemExit('a hold is already in progress; wait for it to end')
+psql(f"""
+SET lock_timeout = '5s';
+CREATE SEQUENCE IF NOT EXISTS pow_query_worker_hold_seq;
+ALTER SEQUENCE pow_query_worker_hold_seq RESTART;
+CREATE OR REPLACE FUNCTION pow_query_worker_hold() RETURNS trigger LANGUAGE plpgsql AS $fn$
+BEGIN
+    IF current_setting('application_name') = '{APP_NAME}' THEN
+        IF nextval('pow_query_worker_hold_seq') = 1 THEN
+            PERFORM pg_sleep({seconds});
+        END IF;
+    END IF;
+    RETURN NEW;
+END;
+$fn$;
+DROP TRIGGER IF EXISTS pow_query_worker_hold ON query_history;
+CREATE TRIGGER pow_query_worker_hold BEFORE UPDATE ON query_history FOR EACH ROW
+    WHEN (NEW.status = 'executing' AND OLD.status IS DISTINCT FROM 'executing')
+    EXECUTE FUNCTION pow_query_worker_hold();
+""")
+blocker = submit(chart_uuid(PARAMS['chart']))
+for _ in range(150):
+    if psql(f"SELECT count(*) FROM pg_stat_activity WHERE application_name = '{APP_NAME}' AND wait_event = 'PgSleep'") != '0':
+        until = datetime.datetime.now(datetime.timezone.utc) + datetime.timedelta(seconds=seconds)
+        emit('held', {'blockerQueryUuid': blocker, 'seconds': seconds,
+                      'heldUntil': until.isoformat(timespec='seconds')})
+        raise SystemExit(0)
+    time.sleep(0.1)
+raise SystemExit(f'the worker never claimed blocker {blocker}: is the API on the NATS path?')
+'''
+
+STATUS = r'''
+def active(unit):
+    return subprocess.run(['systemctl', 'is-active', unit], capture_output=True, text=True).stdout.strip()
+
+def health(url):
+    try:
+        with urllib.request.urlopen(url, timeout=5) as r:
+            return r.status
+    except Exception as e:
+        return str(e)[:80]
+
+api_pid = subprocess.check_output(['systemctl', 'show', '-p', 'MainPID', '--value', 'rainbow-dev'], text=True).strip()
+emit('services', {
+    'pow-nats': active('pow-nats'), 'pow-query-worker': active('pow-query-worker'),
+    'rainbow-dev': active('rainbow-dev'),
+    'apiEnv': proc_env(api_pid), 'workerEnv': worker_env(),
+    'health': {'nats': health('http://localhost:8222/healthz?js-enabled-only=true'),
+               'api': health('http://localhost:8080/api/v1/health'),
+               'worker': health('http://localhost:8082/api/v1/health')},
+})
+emit('hold', {
+    'trigger': psql("SELECT count(*) FROM pg_trigger WHERE tgname = 'pow_query_worker_hold'"),
+    'workerConnections': json.loads(psql(f"""SELECT coalesce(json_agg(json_build_object(
+        'state', state, 'wait', wait_event, 'since', state_change)), '[]')
+        FROM pg_stat_activity WHERE application_name = '{APP_NAME}'""")),
+})
+try:
+    with urllib.request.urlopen('http://localhost:8222/jsz?consumers=true&config=true', timeout=5) as r:
+        jsz = json.load(r)
+    for account in jsz.get('account_details', []):
+        for stream in account.get('stream_detail', []):
+            for c in stream.get('consumer_detail', []):
+                emit('consumer', {'stream': stream['name'], 'messages': stream['state']['messages'],
+                    'durable': c['name'], 'delivered': c['delivered']['consumer_seq'],
+                    'ackFloor': c['ack_floor']['consumer_seq'], 'numAckPending': c['num_ack_pending'],
+                    'numPending': c['num_pending'], 'numRedelivered': c['num_redelivered'],
+                    'maxDeliver': c['config'].get('max_deliver'),
+                    'ackWaitMs': c['config'].get('ack_wait', 0) // 1_000_000})
+except Exception as e:
+    emit('consumer', {'unavailable': str(e)[:80]})
+if PARAMS['query']:
+    query = PARAMS['query']
+    emit('poll', poll(query))
+    emit('query_history', row(query))
+    emit('worker log', worker_log(query))
+'''
+
+CLEANUP = r'''
+set -uo pipefail
+psql() { runuser -u postgres -- psql -d postgres -XAt -v ON_ERROR_STOP=1 -c "$1"; }
+psql "SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'pow-query-worker' AND wait_event = 'PgSleep'" >/dev/null
+psql "SET lock_timeout = '10s'; DROP TRIGGER IF EXISTS pow_query_worker_hold ON query_history; DROP FUNCTION IF EXISTS pow_query_worker_hold(); DROP SEQUENCE IF EXISTS pow_query_worker_hold_seq;"
+rm -f /etc/systemd/system/rainbow-dev.service.d/pow-query-worker.conf
+rmdir /etc/systemd/system/rainbow-dev.service.d 2>/dev/null
+systemctl stop pow-query-worker.service pow-nats.service 2>/dev/null
+systemctl reset-failed pow-query-worker.service pow-nats.service 2>/dev/null
+rm -f /etc/systemd/system/pow-query-worker.service /etc/systemd/system/pow-nats.service
+rm -rf {dir}
+systemctl daemon-reload
+systemctl restart rainbow-dev.service
+for i in $(seq 1 90); do curl -fsS localhost:8080/api/v1/health >/dev/null 2>&1 && break; sleep 2; done
+pid=$(systemctl show -p MainPID --value rainbow-dev)
+left=$(
+  ls /etc/systemd/system/pow-* {dir} /etc/systemd/system/rainbow-dev.service.d/pow-query-worker.conf 2>/dev/null
+  systemctl is-active pow-nats pow-query-worker 2>/dev/null | grep -vx inactive
+  psql "SELECT 'trigger' FROM pg_trigger WHERE tgname = 'pow_query_worker_hold' UNION ALL SELECT 'function' FROM pg_proc WHERE proname = 'pow_query_worker_hold'"
+  tr '\0' '\n' < /proc/$pid/environ | grep '^NATS_'
+  curl -fsS -o /dev/null localhost:8222/healthz 2>/dev/null && echo 'nats still listening'
+  curl -fsS localhost:8080/api/v1/health >/dev/null 2>&1 || echo 'api not healthy'
+)
+if [ -n "$left" ]; then echo "left behind:"; echo "$left"; exit 1; fi
+echo 'clean: units, drop-in, trigger and spool removed; API healthy without NATS_*'
+'''
+
+
+def tarball():
+    if not CACHE.exists() or hashlib.sha256(CACHE.read_bytes()).hexdigest() != NATS_SHA256:
+        CACHE.parent.mkdir(parents=True, exist_ok=True)
+        with urllib.request.urlopen(NATS_URL, timeout=60) as response:
+            data = response.read()
+        if hashlib.sha256(data).hexdigest() != NATS_SHA256:
+            raise SystemExit(f'{NATS_TARBALL}: checksum mismatch')
+        CACHE.write_bytes(data)
+    return CACHE.read_bytes()
+
+
+def transfer(env):
+    have = guest(env, f'{DIR}/nats-server --version 2>/dev/null', check=False)
+    if f'v{NATS_VERSION}' in have.get('stdout', ''):
+        return
+    data = tarball()
+    guest(env, f'rm -rf {DIR}/parts && install -d -m 0755 {DIR} {DIR}/parts')
+
+    def send(item):
+        number, part = item
+        encoded = base64.b64encode(part).decode()
+        for attempt in range(4):
+            try:
+                guest(env, f"printf '%s' '{encoded}' | base64 -d > {DIR}/parts/{number:04}")
+                return
+            except RuntimeError:
+                if attempt == 3:
+                    raise
+                time.sleep(2)
+
+    parts = list(enumerate(data[i:i + CHUNK] for i in range(0, len(data), CHUNK)))
+    print(f'pushing nats-server {NATS_VERSION} into the guest in {len(parts)} chunks', file=sys.stderr)
+    with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+        list(pool.map(send, parts))
+
+
+def cmd_setup(a):
+    env_pairs = ['CI=false', 'NATS_ENABLED=true', 'NATS_URL=nats://127.0.0.1:4222', 'NATS_WORKER_PORT=8082',
+                 f'NATS_WORKER_CONCURRENCY={a.concurrency}', f'PGMAXCONNECTIONS={a.pool}',
+                 f'PGACQUIRECONNECTIONTIMEOUT={a.acquire_timeout_ms}', 'PGAPPNAME=pow-query-worker']
+    for pair in a.set:
+        if not re.fullmatch(r'[A-Z][A-Z0-9_]*=\S+', pair):
+            raise SystemExit(f'--set {pair}: expected NAME=value without spaces')
+        env_pairs.append(pair)
+    streams = ' '.join(f'--stream {s}' for s in a.streams.split(','))
+    transfer(a.env)
+    script = (UNITS.replace('{dir}', DIR).replace('{version}', NATS_VERSION).replace('{sha}', NATS_SHA256)
+              .replace('{worker_env}', ' '.join(env_pairs)).replace('{streams}', streams))
+    code = show(guest(a.env, script, timeout=300, check=False))
+    if code:
+        return code
+    return show(guest_python(a.env, SMOKE, {'chart': a.chart, 'wait': 60, 'require_worker': True}, check=False))
+
+
+def cmd_submit(a):
+    return show(guest_python(a.env, SMOKE, {'chart': a.chart, 'wait': a.wait, 'require_worker': False}, check=False))
+
+
+def cmd_hold(a):
+    return show(guest_python(a.env, HOLD, {'seconds': a.seconds, 'chart': a.chart}, check=False))
+
+
+def cmd_status(a):
+    return show(guest_python(a.env, STATUS, {'query': a.query}, check=False))
+
+
+def cmd_cleanup(a):
+    return show(guest(a.env, CLEANUP.replace('{dir}', DIR), timeout=300, check=False))
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
+    sub = parser.add_subparsers(dest='command', required=True)
+    p = sub.add_parser('setup', help='start NATS and a warehouse worker, put the API on the NATS path, run one query through it')
+    p.add_argument('env')
+    p.add_argument('--concurrency', type=int, default=2, help='NATS_WORKER_CONCURRENCY (default 2)')
+    p.add_argument('--pool', type=int, default=1, help="worker's app-DB pool size, PGMAXCONNECTIONS (default 1)")
+    p.add_argument('--acquire-timeout-ms', type=int, default=3000, help='PGACQUIRECONNECTIONTIMEOUT (default 3000)')
+    p.add_argument('--streams', default='warehouse', help='comma-separated natsWorker --stream values (default warehouse)')
+    p.add_argument('--set', action='append', default=[], metavar='NAME=value', help='extra worker env, e.g. NATS_QUEUE_TIMEOUT_MS=60000')
+    p.add_argument('--chart', help='saved chart uuid for the smoke query')
+    p.set_defaults(run=cmd_setup)
+    p = sub.add_parser('submit', help='submit a saved-chart query through the product API; print its uuid')
+    p.add_argument('env')
+    p.add_argument('--chart')
+    p.add_argument('--wait', type=int, default=0, help='seconds to poll until the query settles, then print row and worker log')
+    p.set_defaults(run=cmd_submit)
+    p = sub.add_parser('hold', help="hold the worker's only DB connection for <seconds>; jobs it fetches meanwhile fail before their claim")
+    p.add_argument('env')
+    p.add_argument('seconds', type=int)
+    p.add_argument('--chart')
+    p.set_defaults(run=cmd_hold)
+    p = sub.add_parser('status', help='services, worker connections, JetStream consumers; with a query uuid, its poll, row and worker log')
+    p.add_argument('env')
+    p.add_argument('query', nargs='?')
+    p.set_defaults(run=cmd_status)
+    p = sub.add_parser('cleanup', help='remove everything setup and hold added; verify the API is back without NATS')
+    p.add_argument('env')
+    p.set_defaults(run=cmd_cleanup)
+    a = parser.parse_args()
+    sys.exit(a.run(a))
+
+
+if __name__ == '__main__':
+    main()
