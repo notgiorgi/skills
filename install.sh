@@ -82,7 +82,34 @@ add cursor/plugins \
   --skill bro \
   --skill ketchup \
   --skill maintain-verification-skill \
-  --skill unslop
+  --skill principle-attack-the-premise \
+  --skill principle-boundary-discipline \
+  --skill principle-build-the-lever \
+  --skill principle-encode-lessons-in-structure \
+  --skill principle-exhaust-the-design-space \
+  --skill principle-experience-first \
+  --skill principle-explain-the-number \
+  --skill principle-fix-root-causes \
+  --skill principle-foundational-thinking \
+  --skill principle-guard-the-context-window \
+  --skill principle-laziness-protocol \
+  --skill principle-make-operations-idempotent \
+  --skill principle-migrate-callers-then-delete-legacy-apis \
+  --skill principle-minimize-reader-load \
+  --skill principle-model-the-domain \
+  --skill principle-never-block-on-the-human \
+  --skill principle-outcome-oriented-execution \
+  --skill principle-prove-it-works \
+  --skill principle-redesign-from-first-principles \
+  --skill principle-separate-before-serializing-shared-state \
+  --skill principle-sequence-verifiable-units \
+  --skill principle-subtract-before-you-add \
+  --skill principle-test-behavior-not-implementation \
+  --skill principle-type-system-discipline \
+  --skill reframe \
+  --skill sharpen \
+  --skill unslop \
+  --skill why
 
 add vercel-labs/agent-skills \
   --skill vercel-react-best-practices
