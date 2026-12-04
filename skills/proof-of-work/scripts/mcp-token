@@ -1,0 +1,30 @@
+#!/usr/bin/env bash
+# Sign a persona in to the Lightdash MCP server as an OAuth client and print the access token.
+# Usage: mcp-token <env-url> [persona-email]
+set -euo pipefail
+url="${1:?usage: mcp-token <env-url> [persona-email]}"
+url="${url%/}"
+email="${2:-demo@lightdash.com}"
+redirect=http://127.0.0.1:4321/callback
+scope='mcp:read mcp:write'
+jar="$(mktemp)"
+trap 'rm "$jar"' EXIT
+field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
+
+curl -fsS -o /dev/null -c "$jar" -H 'Content-Type: application/json' \
+  -d "{\"email\":\"$email\",\"password\":\"demo_password!\"}" "$url/api/v1/login"
+client="$(curl -fsS -H 'Content-Type: application/json' \
+  -d "{\"client_name\":\"proof\",\"redirect_uris\":[\"$redirect\"],\"scope\":\"$scope\"}" "$url/api/v1/oauth/register")"
+id="$(field client_id <<<"$client")"
+secret="$(field client_secret <<<"$client")"
+verifier="$(openssl rand -hex 32)"
+challenge="$(printf %s "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d =)"
+page="$(curl -fsS -b "$jar" \
+  --data-urlencode response_type=code --data-urlencode "client_id=$id" --data-urlencode "redirect_uri=$redirect" \
+  --data-urlencode "scope=$scope" --data-urlencode state=proof --data-urlencode "code_challenge=$challenge" \
+  --data-urlencode code_challenge_method=S256 --data-urlencode "resource=$url/api/v1/mcp" "$url/api/v1/oauth/authorize")"
+# The redirect is an HTML page with a meta refresh, not a 302.
+code="$(python3 -c 'import html,re,sys; print(re.search(r"[?&]code=([^&\"]+)", html.unescape(sys.stdin.read()))[1])' <<<"$page")"
+curl -fsS --data-urlencode grant_type=authorization_code --data-urlencode "code=$code" --data-urlencode "redirect_uri=$redirect" \
+  --data-urlencode "client_id=$id" --data-urlencode "client_secret=$secret" --data-urlencode "code_verifier=$verifier" \
+  --data-urlencode "resource=$url/api/v1/mcp" "$url/api/v1/oauth/token" | field access_token

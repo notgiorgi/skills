@@ -14,7 +14,7 @@ An admin adds a third-party MCP server to a project (no auth, a bearer token, or
 
 ## How to get to it (user POV)
 
-- Agent edit page `$ENV_URL/projects/$P/ai-agents/$AGENT/edit`, region `Connections`, heading `MCP servers`: `+ Add` (create or pick a server), `Connect GitHub`, `Manage` (shown once at least one project MCP server exists), and per server its URL, a status badge such as `Not connected`, the error text, and `Sign in to <name>`.
+- Agent edit page `$ENV_URL/projects/$P/ai-agents/$AGENT/edit`, region `Connections`, heading `MCP servers`: `+ Add` (create or pick a server), `Connect GitHub`, `Manage` (shown once at least one project MCP server exists), and per server its URL, a status badge such as `Not connected`, the error text, and `Sign in to <name>`. Someone who can view the agent but not manage it (the editor persona) sees each server's name, URL and auth type without these controls.
 - New-thread page `.../ai-agents/$AGENT/threads`: an OAuth server the user is not signed in to shows `1 app available to connect` under the composer; it opens `This agent can use <name> if you connect it.` with `Sign in`.
 - API `/api/v1/projects/$P/aiAgents/mcpServers...` and `/api/v1/projects/$P/aiAgents/$AGENT/mcpServers...`.
 

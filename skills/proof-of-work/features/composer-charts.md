@@ -5,7 +5,7 @@ A user saves a multi-step AI answer (a pipeline of `semanticLayer`, `sql`, `duck
 ## Sub-features
 
 - `cc-create` creates a composer chart owned by a space (`spaceUuid`, default in AI `Save chart`) or a dashboard (`dashboardUuid`).
-- `cc-page` opens a space-owned chart at `/projects/$P/composer-charts/$UUID_OR_SLUG` with parameters, `Chart` (`Export`), `Lineage`, `Refresh`, `Ask AI Agent` and `Chart actions` (`Rename`, `Move`, `Delete`).
+- `cc-page` opens a space-owned chart at `/projects/$P/composer-charts/$UUID_OR_SLUG` with parameters, `Chart` (`Export`), `Lineage`, `Refresh`, `Ask AI Agent` and `Chart actions` (`Rename`, `Add to dashboard`, `Move`, `Delete`).
 - `cc-browse` lists space-owned charts in Space content tables, Omnibar search and Recently deleted (gated by `composer-charts`).
 - `cc-tile` shows a space-owned or dashboard-owned chart as a `composer_chart` tile on view, minimal and edit pages; deleting a space-owned chart leaves tiles intact reading `"This chart has been deleted."`.
 - `cc-run` runs the stored pipeline standalone (`POST /api/v2/projects/$P/query/composer-chart`) or on a tile (`POST /api/v2/projects/$P/query/dashboard-composer-chart`, with dashboard filters, parameters and `dateZoom`).
@@ -13,7 +13,7 @@ A user saves a multi-step AI answer (a pipeline of `semanticLayer`, `sql`, `duck
 - `cc-lineage` shows the pipeline's nodes (`View lineage` in `Tile actions`, or `Lineage` on the standalone page).
 - `cc-ask-ai` opens Ask AI with the chart or tile pinned (`Ask AI Agent` on tile header, standalone chart page, or space row `Chart actions`; hidden on minimal and embed pages, and when `composer-charts` is off).
 - `cc-agent` lets an AI agent or MCP client find, read, run, edit and create space-owned or dashboard-owned composer charts; new warehouse SQL in an edit or create waits for SQL approval.
-- `cc-promote` promotes a dashboard with fresh copies of its dashboard-owned composer charts (dashboards showing space-owned composer charts are refused).
+- `cc-promote` promotes a dashboard with the composer charts it shows: dashboard-owned ones as copies, space-owned ones into the matching upstream space, created when missing.
 - `cc-rollback` restores a dashboard version and its dashboard-owned chart pipelines (space-owned charts are left alone).
 - `cc-duplicate` copies a dashboard with fresh copies of dashboard-owned charts while keeping live space-owned charts referenced; deleting the dashboard cascades only dashboard-owned charts.
 - `cc-code` reads and writes `/code/composerCharts`; changing `spaceSlug` moves a space-owned chart without a new version, and a changed pipeline adds a chart version.
@@ -22,6 +22,7 @@ A user saves a multi-step AI answer (a pipeline of `semanticLayer`, `sql`, `duck
 
 - AI thread: on a composer answer, `Quick actions` > `Save` opens `Save chart`: `Chart name`, `Chart description`, `Save to` (`Space` default, or `Dashboard`), `Next`, pick `Space` (and `Dashboard` when dashboard-owned), `Save`. Afterwards the menu offers `View saved chart` (space-owned) or `View on dashboard` (dashboard-owned).
 - Standalone page `/projects/$P/composer-charts/$UUID_OR_SLUG` (space-owned only; accepts UUID or slug; reachable from Space list or Omnibar).
+- Put a space-owned chart on a dashboard: `Chart actions` > `Add to dashboard` on its page, its space row's `Chart actions` > `Add to Dashboard`, or `Add tile` > `Saved chart` in dashboard edit mode.
 - Dashboard `/projects/$P/dashboards/$D/view`: tile body is `[data-testid="composer-chart-visualization"]`; hovering shows `Ask AI Agent` and `Tile actions` (`Copy link to tile`, `View lineage`, `Download data`, `Export image`, `Edit tile content`).
 - `Dashboard actions` > `Version history` (`/projects/$P/dashboards/$D/history`): select an older row, then its dots menu > `Restore this version`, then `Restore`.
 
@@ -40,7 +41,7 @@ Preconditions:
 - **New version via code.** Take `results.composerCharts[0]` from `GET /api/v1/projects/$P/code/composerCharts?ids=$SLUG`, change `pipeline`, and POST the document to `/api/v1/projects/$P/code/composerCharts/$SLUG`: `results.action` is `update` and the chart gets a new `versionUuid`.
 - **Rollback.** Save `$D` again so a dashboard version follows the chart change, pick an earlier `versionUuid` from `GET /api/v1/dashboards/$D/history` (newest first), and `POST /api/v1/dashboards/$D/rollback/$V` with `{}`. Dashboard-owned charts revert to that version's pipeline under a new `versionUuid`; space-owned charts are unchanged.
 - **Agent.** Ask the agent about the chart by name. Its tool calls include `readContent` (`type: "composer_chart"`) and `runContentQuery` (`source.type: "chart"` for space-owned or `"dashboardChart"` for dashboard-owned, with `chartType: "composer_chart"`).
-- **Promote.** For dashboards with dashboard-owned charts only (`Promote` in `dashboards-and-charts.md`): `promoteDiff` lists them under `composerCharts` (`create`), and upstream tiles point at new uuids.
+- **Promote.** Follow `Promote` in `dashboards-and-charts.md`: `promoteDiff` lists both owner types under `composerCharts` (`create`; a space-owned one has a non-null `data.spacePath`), and upstream tiles point at new uuids. A second `promoteDiff` reads `no changes`.
 - **DB.** `composer_charts` (`dashboard_uuid` XOR `space_uuid` via `composer_charts_one_owner`, `deleted_at`, `search_vector`), `composer_chart_versions` (`pipeline`, `chart`), `dashboard_tile_composer_charts` (nullable `composer_chart_uuid`, `ON DELETE SET NULL`); a saved AI answer sets `ai_artifact_versions.saved_composer_chart_uuid`.
 
 ## Gotchas
@@ -53,5 +54,4 @@ Preconditions:
 - Legacy `POST /api/v2/projects/$P/composer-charts/$C/run` is deprecated; use `/query/dashboard-composer-chart` and `/query/composer-chart`.
 - With `compose-sql-runner` off, saved composer charts still run `sql`, `duckdb`, `semanticLayer` and `merge` nodes, but `python` nodes fail with 403 `python queries are not enabled` (and also need a configured Python sandbox). Check `GET /api/v2/projects/$P/query-sources`.
 - With `composer-charts` off, dashboard tiles show `"This chart is not available here"` and Space/Omnibar/Recently deleted hide composer charts, but a space-owned chart's standalone page, `GET`, `/query/composer-chart`, `PATCH` and `DELETE` still work (`Ask AI Agent` hides).
-- Promoting a dashboard that displays a space-owned composer chart fails with `NotSupportedError`.
-- Embeds always render the not-available tile.
+- Embeds render the not-available tile. For a client older than 3.245.0, or an embed API call without a `Lightdash-Version` header, the API leaves `composer_chart` tiles out of the dashboard instead.
