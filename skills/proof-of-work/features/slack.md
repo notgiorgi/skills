@@ -1,6 +1,6 @@
 # Slack agent
 
-A Slack user mentions the Lightdash bot in a channel mapped to an AI agent. The agent answers in a thread: a status line, the answer text, then tables (`data_table` with `Open agent thread`) and charts (native `data_visualization` or PNG image cards with `Explore in Lightdash`). Replies in the thread continue the conversation. The same thread opens read-only in the web app: web `/generate` and `/stream` follow-ups on a Slack-origin thread are refused with 403.
+A Slack user mentions the Lightdash bot in a channel mapped to an AI agent. The agent answers in a thread: a status line, the answer text, then tables (`data_table` with `Open agent thread`) and charts (native `data_visualization` or PNG image cards with `Explore in Lightdash`). Mentioning the bot again in the thread continues the conversation. The same thread opens read-only in the web app: web `/generate` and `/stream` follow-ups on a Slack-origin thread are refused with 403.
 
 ## Sub-features
 
@@ -8,13 +8,13 @@ A Slack user mentions the Lightdash bot in a channel mapped to an AI agent. The 
 - `slack-answer` posts the answer text in the Slack thread.
 - `slack-table` posts results as a native `data_table`.
 - `slack-chart` posts charts as native `data_visualization` (flag `ai-agent-slack-native-charts`) or PNG cards.
-- `slack-follow-up` continues the thread from a Slack reply.
+- `slack-follow-up` continues the thread from a reply that mentions the bot; other replies are ignored.
 - `slack-service-account` runs a mapped channel's mentions as a chosen service account instead of each person or the installer.
 - `slack-harness` renders a chart from rows without the agent and can post it to Slack in development mode.
 
 ## How to get to it (user POV)
 
-- In `<test-channel>`, send `@<bot> <question>`; follow up by replying in the bot's thread.
+- In `<test-channel>`, send `@<bot> <question>`; follow up with `@<bot> <next question>` in the bot's thread.
 - The thread link in the answer opens `$ENV_URL/projects/$P/ai-agents/$AGENT/threads/$THREAD` in the web app.
 
 ## Driving it
