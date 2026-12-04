@@ -55,6 +55,9 @@ add mattpocock/skills \
   --skill wizard \
   --skill writing-for-agents
 
+add cli/cli \
+  --skill gh
+
 add github/gh-stack \
   --skill gh-stack
 
