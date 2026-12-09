@@ -38,6 +38,8 @@ Each scenario climbs the **evidence ladder** as far as the claim needs, and reco
 4. `observed`: the real product showed it through the user's surface.
 5. `corroborated`: observed, plus a second side that agrees: a database row, an API read, a log or trace, or red on baseline against green on pinned.
 
+A rung rests on the actual value read from the real thing. A proxy, such as a self-report, a passing build, a file timestamp or cached output, stays at `claimed`.
+
 A claim about product behaviour passes at `observed`. A fix, and any claim that crosses a boundary, passes at `corroborated`. Pure non-product behaviour passes at `tested`.
 
 | Claim | Typical evidence |
@@ -108,7 +110,7 @@ Name the directory after the ticket id; when the ticket spans several pull reque
 
 - `proof.md` is the current truth: every round, write it fresh from [`../assets/PROOF.md`](../assets/PROOF.md), covering every ledger id, carried ones included. Remove unused fields and every placeholder. Earlier rounds live in the ledger and their media folders, never in copies of `proof.md`.
 - `ledger.tsv` is the history: copy [`../assets/ledger.tsv`](../assets/ledger.tsv) on round 1 and append one row per scenario every round, carried ones included. Rows are never edited; a later row for the same id supersedes an earlier one.
-- Media and fixture scripts go in `r<N>/` beside them, referenced by relative path.
+- Media, fixture scripts and the scripts that rerun each check go in `r<N>/` beside them, referenced by relative path.
 - Cite source as repo-relative `path:line` text; checkout paths die with the worktree.
 
 The verdict line and the captures that carry the claim come first, ahead of any provenance. Embed every image with Markdown, captioned with what it proves. Embed every video with HTML `<video controls>` and add a normal link as fallback. Put targeted database, request, CLI, or log evidence inline or in compact `<details>` blocks. Product links die with their instance, so each scenario's proof rests on captured media and output; links are for the reviewer's Try it window.
