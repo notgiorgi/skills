@@ -83,6 +83,7 @@ add cursor/plugins \
   --skill benchmark-checklist \
   --skill blast-radius \
   --skill bro \
+  --skill how \
   --skill ketchup \
   --skill maintain-verification-skill \
   --skill principle-attack-the-premise \
