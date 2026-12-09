@@ -50,4 +50,5 @@ Preconditions:
 - A classic chart with no description never reads `no changes` from the API write: an identical document returns `update` and appends a version. Use a chart with a description for no-op checks.
 - The guest's `lightdash` is rebuilt only when `packages/cli/**` changes; a change in `packages/common` alone leaves it on the old schema. Build from the checkout when common changed.
 - The published npm CLI differs from the checkout build; name which one produced each transcript.
+- CLI output and server errors call composer charts fusion queries (`Skipped fusion query ...`); the `.composer.yml` extension and `/code/composerCharts` routes keep the old name.
 - Seed charts are shared fixtures: upload only into proof-owned dashboards and spaces, and delete them at cleanup.
