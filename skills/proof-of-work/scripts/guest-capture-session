@@ -1,0 +1,31 @@
+#!/usr/bin/env bash
+# Guest only: mint a real capture session for <user-uuid> as UnfurlService does, probe the routes on stdin, then delete it.
+# stdin: one "METHOD PATH [JSON]" per line. Prints statuses and session marks, never the cookie.
+set -euo pipefail
+user=${1:?usage: guest-capture-session <user-uuid> < probes}
+base=http://localhost:8080
+sql() { runuser -u postgres -- psql -d postgres -XAtq -c "$1"; }
+headers=$(mktemp)
+sid=
+trap 'rm -f "$headers"; [ -z "$sid" ] || sql "delete from sessions where sid = '"'"'$sid'"'"'"' EXIT
+token=$(head -c 32 /dev/urandom | base64 | tr '+/' '-_' | tr -d '=')
+hash=$(printf %s "$token" | sha256sum | cut -d' ' -f1)
+sql "insert into headless_browser_login_grants (token_hash, user_uuid, expires_at) values ('$hash', '$user', now() + interval '60 seconds')"
+echo "login $(curl -s -o /dev/null -w '%{http_code}' -D "$headers" -H 'Content-Type: application/json' -d "{\"token\":\"$token\"}" "$base/api/v1/headless-browser/login")"
+cookie=$(grep -i '^set-cookie: connect.sid=' "$headers" | tail -1 | sed 's/^[^:]*: //;s/;.*//' | tr -d '\r')
+sid=$(printf %s "$cookie" | sed 's/^connect.sid=//;s/^s%3A//;s/^s://;s/\..*//')
+[ -n "$sid" ] || { echo 'no session cookie'; exit 1; }
+sql "select 'marks captureExpiresAt=' || (sess ? 'captureExpiresAt') || ' headlessServiceAccount=' || (sess ? 'headlessServiceAccount') || ' expired=' || expired from sessions where sid = '$sid'"
+probe() {
+  local out status
+  out=$(curl -s -X "$1" -H "Cookie: $cookie" -H 'Content-Type: application/json' -H 'Accept: application/json, text/event-stream' ${3:+-d "$3"} -w '\n%{http_code}' "$base$2")
+  status=${out##*$'\n'}
+  printf '%-6s %-70s %s %s\n' "$1" "$2" "$status" "$(printf %s "${out%$'\n'*}" | tr -d '\n' | grep -o '"message":"[^"]*"' | head -1 || true)"
+}
+while read -r method path body; do
+  [ -n "${method:-}" ] && probe "$method" "$path" "${body:-}"
+done
+sql "delete from sessions where sid = '$sid'"
+echo 'teardown: session row deleted'
+probe GET /api/v1/user
+sid=

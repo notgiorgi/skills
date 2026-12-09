@@ -63,11 +63,7 @@ Feature recipes are in [`../features/`](../features/README.md). Shared facts:
 - Reusable scenarios in the Lightdash repo (`scripts/rainbow/emulate-ai-scenarios/scenario.py`): `list`, `install <name>`, `run <name>`, `reset [--clean]` (run in guest from `/usr/app`).
 - A baseline env needs the same service and opt-in. An env from a sha before `ed43a6cce5` lacks both files; base it on a branch carrying main's `rainbow.toml` and seed.
 
-**Exports.** Previews run `headless-browser` (browserless on `localhost:3001`, reading the app from `http://localhost:8080`), so image and PDF exports and scheduled deliveries with images work:
-
-- Dashboard image/PDF: `POST /api/v2/dashboards/<uuid>/exports?projectUuid=<uuid>` with `{"format":"image"}` or `{"format":"pdf"}`, then poll `GET /api/v1/schedulers/job/<jobId>/status` until `completed` (`results.details.url`).
-- Chart image: `POST /api/v1/saved/<chartUuid>/export`.
-- Scheduled delivery: create an email target and trigger "Send now" or `POST /api/v1/schedulers/<uuid>/send`; read the captured mail from Mailpit (`localhost:8025/api/v1/messages`). Page assets from hosts outside `[[egress.allow]]` (such as Loom) export blank.
+**Exports.** Previews run `headless-browser` (browserless on `localhost:3001`, reading the app from `http://localhost:8080`), so image and PDF exports and scheduled deliveries with images work. Routes, Mailpit, and minting a real capture session are in [`../features/captures.md`](../features/captures.md). Page assets from hosts outside `[[egress.allow]]` (such as Loom) export blank.
 
 **Query storage.** When queries or app uploads fail with `KeyInactive` or `Authentication required`, the preview's results bucket credentials are stale. In the guest create a MinIO user and bucket (`mc admin user add`, `mc admin policy attach readwrite`), then `set_env` `RESULTS_S3_ENDPOINT=http://127.0.0.1:9000`, `RESULTS_S3_BUCKET`, `RESULTS_S3_ACCESS_KEY`, `RESULTS_S3_SECRET_KEY`, `RESULTS_S3_AUTH_MODE=default`, leaving out the region (`us-east-1` and `minioadmin` match stored secrets), and run `wait-healthy`. App and custom chart type installs use the managed `S3_*` keys, which `set_env` refuses: those scenarios are UNREACHABLE on the first failure.
 
@@ -104,16 +100,21 @@ Feature recipes are in [`../features/`](../features/README.md). Shared facts:
 Each of these makes a scenario UNREACHABLE with the prerequisite shown:
 
 - **Other warehouses**: only the seeded Postgres exists. Needs user-supplied credentials, for example a BigQuery service-account key, to create a project.
-- **Slack**: a preview cannot receive Slack events. Needs a local instance; see [`../features/slack.md`](../features/slack.md).
+- **Slack**: a preview cannot receive Slack events: it has no Slack app variables, and Slack hosts are outside egress, so socket mode cannot connect either. Needs a local instance; see [`../features/slack.md`](../features/slack.md).
 - **Git write-back and GitHub App access**: the seed project has no git repo (`hasGithub: false`), the seeded org has no `github_app_installations` row, and `api.githubcopilot.com` is outside `[[egress.allow]]`, so the agent's GitHub MCP preset reads `availableModes: []` (`available: false`). Needs a real dbt git connection, or a GitHub App installation and egress entry.
 - **Outbound calls**: only `[[egress.allow]]` hosts connect; `egress` lists refused hosts. Needs the host added to `rainbow.toml` on the branch.
 - **Browser notifications**: the automation browser denies the permission. Needs a context that grants it.
 
 ## Local instance
 
-For Slack, or when the user asks for local. The `lightdash-setup-worktree` skill creates and tears down an isolated instance with its own ports and database; a baseline is a second such instance at the baseline revision.
+For Slack, or when the user asks for local. The `lightdash-setup-worktree` skill is stale: it calls `scripts/dev-ports.sh` and the per-instance compose file, both removed from the repo. Use the repo's own mechanism, from the checkout root, with the shared infra up (`docker/docker-compose.infra.yml`: Postgres 5432, MinIO 9000, headless browser 3001, Mailpit 8025):
 
-- Identify the instance that belongs to the checkout from `PORT` and `FE_PORT`, and confirm the browser, API and database point at it.
+- Ports and name: pick free ports (`lsof -nP -iTCP:<port> -sTCP:LISTEN`) away from the defaults 8080, 8081, 3000, 9229, 4320, and append `LD_INSTANCE_ID`, `PORT`, `SCHEDULER_PORT`, `FE_PORT`, `DEBUG_PORT`, `MAPLE_PORT`, `PGDATABASE=<instance>` and `SITE_URL` to the checkout's `.env.development.local`; `ecosystem.config.js` reads them from that file, not the shell.
+- Database: `pnpm load:env ./scripts/setup-branch-db.sh <instance>` copies `lightdash_template` (build it once with `scripts/setup-template-db.sh`), then `pnpm load:env pnpm -F backend migrate` for branch-only migrations. `scripts/teardown-branch-db.sh <instance>` drops it.
+- Processes: `pnpm exec pm2 start ecosystem.config.js` starts `<instance>-api`, `-scheduler`, `-frontend` and the watchers; `pnpm exec pm2 delete ecosystem.config.js` removes only this checkout's. PM2 is one daemon shared by every checkout: never `stop all` or `delete all`.
+- Captures: `INTERNAL_LIGHTDASH_HOST` must be a host the headless-browser container reaches, and leave `DEV_SCOPED_COOKIE_NAMES_ENABLED` off: it renames the session cookie `connect.sid.<PORT>`, which the capture path does not read.
+- A baseline is a second checkout set up the same way.
+- Identify the instance that belongs to the checkout from `LD_INSTANCE_ID`, `PORT`, `FE_PORT` and `PGDATABASE`, and confirm the browser, API and database point at it (`pnpm exec pm2 describe <instance>-api` shows the exec cwd).
 - Fresh means each server process started after the last source change on its revision, and generated artifacts such as the OpenAPI spec match the source.
-- Traces: the Lightdash repo's `debug-local` skill.
+- Traces: `maple traces --local --service <instance>` (the scheduler is `<instance>-scheduler`).
 - Doctor there is the freshness check above plus the health and user calls against `http://localhost:$FE_PORT`.

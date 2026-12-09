@@ -1,0 +1,35 @@
+#!/usr/bin/env node
+// Local Slack unfurls: one tunnel origin for the app and for presigned MinIO screenshot URLs.
+// Usage: slack-image-proxy [listen-port=3099] [frontend-port=3000] [minio-port=9000]; point the tunnel at listen-port.
+const http = require('node:http');
+const [listenPort = 3099, frontendPort = 3000, minioPort = 9000] = process.argv.slice(2).map(Number);
+http.createServer((request, response) => {
+    const url = new URL(request.url, 'http://localhost');
+    const image = /^\/default\/slack-image-[a-zA-Z0-9_-]+\.png$/.test(url.pathname);
+    if (image) response.on('finish', () => {
+        console.log(request.method, response.statusCode, url.pathname,
+            request.headers.authorization ? 'signed-header' : url.searchParams.has('X-Amz-Signature') ? 'signed-query' : 'unsigned');
+    });
+    if (url.pathname.startsWith('/default/') &&
+        (!image || !(
+            (request.method === 'GET' && url.searchParams.has('X-Amz-Signature')) ||
+            (['PUT', 'HEAD', 'GET'].includes(request.method) && request.headers.authorization?.startsWith('AWS4-HMAC-SHA256 '))
+        ))) {
+        response.writeHead(404).end();
+        return;
+    }
+    const upstream = http.request({
+        hostname: '127.0.0.1',
+        port: image ? minioPort : frontendPort,
+        // Cloudflare may turn HEAD into GET. The backend signs metadata reads as HEAD.
+        method: image && request.method === 'GET' && request.headers.authorization &&
+            !url.searchParams.has('X-Amz-Signature') ? 'HEAD' : request.method,
+        path: request.url,
+        headers: request.headers,
+    }, (upstreamResponse) => {
+        response.writeHead(upstreamResponse.statusCode, upstreamResponse.headers);
+        upstreamResponse.pipe(response);
+    });
+    upstream.on('error', () => response.writeHead(502).end());
+    request.pipe(upstream);
+}).listen(listenPort, '127.0.0.1');

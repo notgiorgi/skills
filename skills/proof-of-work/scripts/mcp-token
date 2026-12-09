@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # Sign a persona in to the Lightdash MCP server as an OAuth client and print the access token.
-# Usage: mcp-token <env-url> [persona-email]
+# Usage: mcp-token <env-url> [persona-email] [scope]
 set -euo pipefail
-url="${1:?usage: mcp-token <env-url> [persona-email]}"
+url="${1:?usage: mcp-token <env-url> [persona-email] [scope]}"
 url="${url%/}"
 email="${2:-demo@lightdash.com}"
 redirect=http://127.0.0.1:4321/callback
-scope='mcp:read mcp:write'
+scope="${3:-mcp:read mcp:write}"
 jar="$(mktemp)"
 trap 'rm "$jar"' EXIT
 field() { python3 -c 'import json,sys; print(json.load(sys.stdin)[sys.argv[1]])' "$1"; }
@@ -19,7 +19,7 @@ id="$(field client_id <<<"$client")"
 secret="$(field client_secret <<<"$client")"
 verifier="$(openssl rand -hex 32)"
 challenge="$(printf %s "$verifier" | openssl dgst -sha256 -binary | openssl base64 -A | tr '+/' '-_' | tr -d =)"
-page="$(curl -fsS -b "$jar" \
+page="$(curl -fsS -b "$jar" -H "Origin: $url" --data-urlencode approve=true \
   --data-urlencode response_type=code --data-urlencode "client_id=$id" --data-urlencode "redirect_uri=$redirect" \
   --data-urlencode "scope=$scope" --data-urlencode state=proof --data-urlencode "code_challenge=$challenge" \
   --data-urlencode code_challenge_method=S256 --data-urlencode "resource=$url/api/v1/mcp" "$url/api/v1/oauth/authorize")"
