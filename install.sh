@@ -81,6 +81,7 @@ add t3dotgg/tstack \
 # proof-of-work reads blast-radius and benchmark-checklist; maintain-verification-skill keeps its feature map current
 add cursor/plugins \
   --skill architect \
+  --skill arena \
   --skill benchmark-checklist \
   --skill blast-radius \
   --skill bro \
